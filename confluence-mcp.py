@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""stdio MCP server: search and read Confluence Server / Data Center pages.
+"""Сервер MCP по stdio: поиск и чтение страниц Confluence Server и Data Center.
 
-The access token never goes into the chat. The model calls this process, and
-this process calls the REST API.
+Токен доступа в чат не попадает. Модель вызывает этот процесс, запрос в REST делает он.
 
-Configuration, from the environment or from the file in CONFLUENCE_ENV_FILE:
+Настройка из окружения или из файла CONFLUENCE_ENV_FILE:
 
-  CONFLUENCE_URL         base URL, required
-  CONFLUENCE_TOKEN       personal access token, required
-  CONFLUENCE_SPACE       optional space key; empty means every space the token can see
-  CONFLUENCE_READ_LIMIT  characters per read, default 12000
+  CONFLUENCE_URL         базовый адрес, обязателен
+  CONFLUENCE_TOKEN       персональный токен, обязателен
+  CONFLUENCE_SPACE       ключ пространства, необязателен; пусто значит все видимые
+  CONFLUENCE_READ_LIMIT  знаков за одно чтение, по умолчанию 12000
 """
 
 import json
@@ -55,16 +54,15 @@ def load_config():
     space = setting(file_env, "CONFLUENCE_SPACE")
     if not base or not token:
         raise SystemExit(
-            "Set CONFLUENCE_URL and CONFLUENCE_TOKEN in the environment "
-            "or in CONFLUENCE_ENV_FILE."
+            "Задайте CONFLUENCE_URL и CONFLUENCE_TOKEN в окружении или в CONFLUENCE_ENV_FILE."
         )
     if space and not re.fullmatch(r"~?[A-Za-z0-9][A-Za-z0-9_-]*", space):
-        raise SystemExit("CONFLUENCE_SPACE contains unsupported characters.")
+        raise SystemExit("В CONFLUENCE_SPACE есть недопустимые символы.")
     raw_limit = setting(file_env, "CONFLUENCE_READ_LIMIT") or "12000"
     try:
         read_limit = int(raw_limit)
     except ValueError:
-        raise SystemExit("CONFLUENCE_READ_LIMIT must be an integer.")
+        raise SystemExit("CONFLUENCE_READ_LIMIT должен быть целым числом.")
     read_limit = min(max(read_limit, 1000), 100000)
     return base, token, space, read_limit
 
@@ -133,17 +131,17 @@ def search(query):
     words = [cql_word(word) for word in query.split()]
     words = [word for word in words if len(word) >= 2][:8]
     if not words:
-        return "Empty query."
+        return "Пустой запрос."
     expression = " AND ".join(f'text ~ "{word}"' for word in words)
     cql = f"type=page AND {expression}"
     if SPACE:
         cql = f'type=page AND space="{SPACE}" AND {expression}'
     data = api_get("/rest/api/search?" + urllib.parse.urlencode({"cql": cql, "limit": "8"}))
-    scope = f"space {SPACE}" if SPACE else "every visible space"
-    lines = [f"Pages found: {data.get('totalSize', 0)}. Scope: {scope}."]
+    scope = f"пространство {SPACE}" if SPACE else "все видимые пространства"
+    lines = [f"Найдено страниц: {data.get('totalSize', 0)}. Область: {scope}."]
     results = data.get("results") or []
     if not results:
-        return lines[0] + " Nothing matched."
+        return lines[0] + " Ничего не найдено."
     for item in results:
         content = item.get("content") or {}
         page_id = content.get("id") or ""
@@ -154,18 +152,18 @@ def search(query):
         excerpt = excerpt.replace("@@@hl@@@", "").replace("@@@endhl@@@", "")
         excerpt = re.sub(r"\s+", " ", excerpt).strip()
         lines.append(f"\npage_id={page_id}\n{title}\n{url}\n{excerpt[:500]}")
-    lines.append("\nNext, call confluence_read with the page_id of the page you need.")
+    lines.append("\nДальше вызови confluence_read с page_id нужной страницы.")
     return "\n".join(lines)
 
 
 def read_page(page_id, offset):
     page_id = page_id_of(page_id)
     if not page_id:
-        return "Pass a page_id from confluence_search."
+        return "Нужен page_id из confluence_search."
     data = api_get(f"/rest/api/content/{page_id}?expand=body.view,space")
     space = (data.get("space") or {}).get("key") or ""
     if SPACE and space != SPACE:
-        return f"Page {page_id} is in space {space}, outside the configured space."
+        return f"Страница {page_id} в пространстве {space}, это не настроенное пространство."
     text = html_to_text(data["body"]["view"]["value"])
     title = data.get("title") or ""
     webui = (data.get("_links") or {}).get("webui") or ""
@@ -174,37 +172,37 @@ def read_page(page_id, offset):
     chunk = text[offset : offset + READ_LIMIT]
     rest = max(0, len(text) - offset - len(chunk))
     tail = (
-        f"\n\n{rest} characters left. Next call: offset={offset + len(chunk)}."
+        f"\n\nЕщё {rest} знаков. Следующий вызов: offset={offset + len(chunk)}."
         if rest
         else ""
     )
     return (
-        f"{title}\n{url}\ncharacters {offset}-{offset + len(chunk)} of {len(text)}\n\n{chunk}{tail}"
+        f"{title}\n{url}\nзнаки {offset}-{offset + len(chunk)} из {len(text)}\n\n{chunk}{tail}"
     )
 
 
 def tool_description_search():
     if SPACE:
-        scope = f"Only space {SPACE} is searched."
+        scope = f"Ищется только пространство {SPACE}."
     else:
-        scope = "Every space visible to the token is searched."
+        scope = "Ищутся все пространства, которые видит токен."
     return (
-        "Search Confluence pages. The access token is added by this tool; do not pass it. "
+        "Поиск страниц Confluence. Токен подставляет сам инструмент, передавать его не нужно. "
         + scope
-        + " Put the search words in query."
+        + " В query передай слова запроса."
     )
 
 
 def tool_description_read():
     if SPACE:
-        scope = f"Pages outside space {SPACE} are refused."
+        scope = f"Страницы вне пространства {SPACE} не читаются."
     else:
-        scope = "Any page the token can open is returned."
+        scope = "Читается любая страница, которую открывает токен."
     return (
-        "Read a Confluence page by page_id from confluence_search. "
-        "The token is added by this tool. "
+        "Прочитать страницу Confluence по page_id из confluence_search. "
+        "Токен подставляет сам инструмент. "
         + scope
-        + " A long page is returned in chunks; pass offset for the next chunk."
+        + " Длинная страница отдаётся куском, следующий кусок берётся через offset."
     )
 
 
@@ -217,7 +215,7 @@ def tools():
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Words to search for, as in the Confluence search box",
+                        "description": "Слова для поиска, как в строке Confluence",
                     },
                 },
                 "required": ["query"],
@@ -230,11 +228,11 @@ def tools():
                 "properties": {
                     "page_id": {
                         "type": "string",
-                        "description": "Numeric page id or a page URL",
+                        "description": "Числовой page_id или URL страницы",
                     },
                     "offset": {
                         "type": "integer",
-                        "description": "Character offset, default 0",
+                        "description": "С какого знака читать, по умолчанию 0",
                     },
                 },
                 "required": ["page_id"],
@@ -254,7 +252,7 @@ def call_tool(name, arguments):
         except (TypeError, ValueError):
             offset = 0
         return read_page(str(arguments.get("page_id") or ""), offset)
-    raise ValueError(f"unknown tool {name}")
+    raise ValueError(f"неизвестный инструмент {name}")
 
 
 def send(message):
@@ -359,7 +357,7 @@ def handle(message):
         return {
             "jsonrpc": "2.0",
             "id": msg_id,
-            "error": {"code": -32601, "message": f"method not supported: {method}"},
+            "error": {"code": -32601, "message": f"метод не поддержан: {method}"},
         }
     return None
 
